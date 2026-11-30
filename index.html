@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用攝影豐富生活 - 手機攝影入門</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { font-family: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; color: #fff; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  #stage.idle { cursor: none; }
+  #slide, #video { max-width: 100vw; max-height: 100vh; width: 100vw; height: 100vh; object-fit: contain; display: block; }
+  #video { display: none; position: absolute; inset: 0; background: #000; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255,255,255,.12); }
+  #bar i { display: block; height: 100%; width: 0; background: #e8b04a; transition: width .15s; }
+  #hud { position: fixed; right: 14px; bottom: 12px; padding: 4px 10px; border-radius: 12px;
+         background: rgba(0,0,0,.55); font-size: 14px; font-variant-numeric: tabular-nums;
+         transition: opacity .3s; user-select: none; }
+  .idle #hud, .idle #bar { opacity: 0; }
+  #load { position: fixed; left: 14px; bottom: 12px; padding: 4px 10px; border-radius: 12px;
+          background: rgba(0,0,0,.55); font-size: 13px; transition: opacity .6s; }
+  #load.done { opacity: 0; }
+  #grid { position: fixed; inset: 0; background: #111; overflow-y: auto; display: none; padding: 16px;
+          grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; align-content: start; box-sizing: border-box; }
+  #grid.open { display: grid; }
+  #grid figure { margin: 0; cursor: pointer; position: relative; aspect-ratio: 16/9; background: #222; border: 2px solid transparent; }
+  #grid figure.cur { border-color: #e8b04a; }
+  #grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #grid figcaption { position: absolute; left: 4px; bottom: 4px; font-size: 12px; background: rgba(0,0,0,.6); padding: 1px 6px; border-radius: 8px; }
+  #help { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); background: rgba(20,20,20,.94);
+          padding: 22px 30px; border-radius: 12px; font-size: 16px; line-height: 2; display: none; white-space: nowrap; }
+  #help.open { display: block; }
+  kbd { background: #333; border-radius: 4px; padding: 2px 8px; font-family: inherit; font-size: 14px; margin-right: 6px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <img id="slide" alt="">
+  <video id="video" playsinline controls preload="none"></video>
+</div>
+<div id="bar"><i></i></div>
+<div id="hud"></div>
+<div id="load"></div>
+<div id="grid"></div>
+<div id="help">
+  <div><kbd>→</kbd><kbd>空白</kbd><kbd>點右側</kbd>下一頁</div>
+  <div><kbd>←</kbd><kbd>點左側</kbd>上一頁</div>
+  <div><kbd>F</kbd>全螢幕　<kbd>G</kbd>總覽　<kbd>Home</kbd><kbd>End</kbd>首頁／末頁</div>
+  <div><kbd>數字 + Enter</kbd>跳到指定頁　<kbd>?</kbd>顯示這個說明</div>
+</div>
+<script>
+const TOTAL = 74;
+const VIDEO = { 7: 'slides/07.mp4', 72: 'slides/72.mp4' };          // 有影片的頁
+const src = n => 'slides/' + String(n).padStart(2, '0') + '.jpg';
+
+const $ = id => document.getElementById(id);
+const stage = $('stage'), slide = $('slide'), video = $('video'), hud = $('hud'),
+      bar = $('bar').firstElementChild, load = $('load'), grid = $('grid'), help = $('help');
+
+const cache = {};            // 頁碼 -> Image（保留參照，瀏覽器就不會丟掉）
+let loaded = 0, cur = 0, typed = '';
+
+function fetchImg(n) {
+  if (n < 1 || n > TOTAL) return null;
+  if (!cache[n]) {
+    const im = new Image();
+    im.decoding = 'async';
+    im.onload = im.onerror = () => {
+      loaded++;
+      load.textContent = '載入中 ' + loaded + ' / ' + TOTAL;
+      if (loaded >= TOTAL) { load.textContent = '全部載入完成'; load.classList.add('done'); }
+    };
+    im.src = src(n);
+    cache[n] = im;
+  }
+  return cache[n];
+}
+
+async function go(n) {
+  n = Math.max(1, Math.min(TOTAL, n));
+  if (n === cur) return;
+  cur = n;
+  const im = fetchImg(n);
+  try { await im.decode(); } catch (e) {}
+  if (cur !== n) return;                 // 連按時只顯示最後一頁
+  slide.src = im.src;
+
+  video.pause();
+  if (VIDEO[n]) {
+    if (video.getAttribute('src') !== VIDEO[n]) video.src = VIDEO[n];
+    video.poster = im.src;
+    video.currentTime = 0;
+    video.style.display = 'block';
+    video.play().catch(() => {});
+  } else {
+    video.style.display = 'none';
+  }
+
+  hud.textContent = n + ' / ' + TOTAL;
+  bar.style.width = (n / TOTAL * 100) + '%';
+  history.replaceState(null, '', '#' + n);
+  // 前後幾頁先解碼好，翻頁零等待
+  [n + 1, n + 2, n - 1].forEach(k => { const x = fetchImg(k); if (x) x.decode().catch(() => {}); });
+}
+
+// 背景依序把全部頁面抓下來（一次 4 張，不搶目前頁的頻寬）
+(async function preloadAll() {
+  let next = 1;
+  const worker = async () => {
+    while (next <= TOTAL) {
+      const im = fetchImg(next++);
+      if (!im.complete) await new Promise(r => { im.addEventListener('load', r); im.addEventListener('error', r); });
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+})();
+
+function toggleGrid(open) {
+  if (open === undefined) open = !grid.classList.contains('open');
+  if (open && !grid.children.length) {
+    for (let i = 1; i <= TOTAL; i++) {
+      const f = document.createElement('figure');
+      f.innerHTML = '<img loading="lazy" src="' + src(i) + '"><figcaption>' + i + '</figcaption>';
+      f.onclick = () => { toggleGrid(false); go(i); };
+      grid.appendChild(f);
+    }
+  }
+  grid.classList.toggle('open', open);
+  if (open) {
+    video.pause();
+    [...grid.children].forEach((f, i) => f.classList.toggle('cur', i + 1 === cur));
+    grid.children[cur - 1].scrollIntoView({ block: 'center' });
+  }
+}
+
+function fullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (help.classList.contains('open')) { help.classList.remove('open'); if (k === '?' || k === 'Escape') return; }
+  if (/^[0-9]$/.test(k)) { typed += k; hud.textContent = '跳到 ' + typed; return; }
+  if (k === 'Enter' && typed) { const n = +typed; typed = ''; cur === n ? (hud.textContent = cur + ' / ' + TOTAL) : go(n); return; }
+  typed = '';
+  switch (k) {
+    case 'ArrowRight': case 'ArrowDown': case 'PageDown': case ' ': case 'Enter':
+      e.preventDefault(); go(cur + 1); break;
+    case 'ArrowLeft': case 'ArrowUp': case 'PageUp': case 'Backspace':
+      e.preventDefault(); go(cur - 1); break;
+    case 'Home': go(1); break;
+    case 'End': go(TOTAL); break;
+    case 'f': case 'F': fullscreen(); break;
+    case 'g': case 'G': toggleGrid(); break;
+    case 'Escape': toggleGrid(false); break;
+    case '?': help.classList.add('open'); break;
+  }
+});
+
+stage.addEventListener('click', e => {
+  if (e.target === video) return;        // 影片頁讓播放控制列自己處理
+  go(cur + (e.clientX < innerWidth * 0.3 ? -1 : 1));
+});
+
+// 觸控滑動
+let tx = null;
+stage.addEventListener('touchstart', e => { tx = e.touches[0].clientX; }, { passive: true });
+stage.addEventListener('touchend', e => {
+  if (tx === null) return;
+  const dx = e.changedTouches[0].clientX - tx; tx = null;
+  if (Math.abs(dx) > 50) { e.preventDefault(); go(cur + (dx < 0 ? 1 : -1)); }
+});
+
+// 滑鼠靜止 2 秒後隱藏游標與頁碼
+let idleT;
+function wake() {
+  document.body.classList.remove('idle'); stage.classList.remove('idle');
+  clearTimeout(idleT);
+  idleT = setTimeout(() => { document.body.classList.add('idle'); stage.classList.add('idle'); }, 2000);
+}
+addEventListener('mousemove', wake); addEventListener('keydown', wake); wake();
+
+go(parseInt(location.hash.slice(1), 10) || 1);
+</script>
+</body>
+</html>
