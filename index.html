@@ -113,6 +113,8 @@ async function go(n) {
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
+  // 圖片都好了之後，把影片也先抓進快取，翻到影片頁就不用等緩衝
+  Object.values(VIDEO).forEach(u => fetch(u).then(r => r.blob()).catch(() => {}));
 })();
 
 function toggleGrid(open) {
